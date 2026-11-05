@@ -71,6 +71,7 @@ function buatHeaders(base) {
     'Sec-CH-UA-Platform': '"Windows"',
     'X-Requested-With': 'XMLHttpRequest',
     'X-Forwarded-For': '127.0.0.1',
+    'DNT': '1',
   };
 }
 
