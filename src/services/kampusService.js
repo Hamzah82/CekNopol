@@ -69,6 +69,8 @@ function buatHeaders(base) {
     'Sec-CH-UA': '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
     'Sec-CH-UA-Mobile': '?0',
     'Sec-CH-UA-Platform': '"Windows"',
+    'X-Requested-With': 'XMLHttpRequest',
+    'X-Forwarded-For': '127.0.0.1',
   };
 }
 
