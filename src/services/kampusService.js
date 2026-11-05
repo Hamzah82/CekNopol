@@ -61,6 +61,7 @@ function buatHeaders(base) {
     Accept: 'application/json, text/plain, */*',
     'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
     'Accept-Encoding': 'gzip, deflate, br',
+    'Accept-Charset': 'utf-8, iso-8859-1;q=0.8',
     Referer: base + '/',
     Origin: base,
     'Sec-Fetch-Dest': 'empty',
