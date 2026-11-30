@@ -21,6 +21,12 @@ let apiKey = '';
 const REQUEST_TIMEOUT_MS = 90000;
 
 /**
+ * Batas ukuran body respons (byte) untuk endpoint yang mengembalikan
+ * daftar (mis. cek nama). Mencegah satu respons raksasa menghabiskan RAM.
+ */
+const MAKS_UKURAN_RESPONS = 25 * 1024 * 1024;
+
+/**
  * Ambil sisa token provider dari response API.
  * Field standar: tokens_remaining (sama untuk semua layanan).
  *
@@ -102,6 +108,11 @@ async function cekNopol(platNormalized) {
 
 /**
  * Cek data orang berdasarkan nama via API eksternal
+ *
+ * Respons bisa berisi BANYAK data. Ukuran body dibatasi agar satu respons
+ * raksasa tidak menghabiskan RAM proses; bila terlampaui, user diminta
+ * mempersempit pencarian.
+ *
  * @param {string} nama - Nama yang dicari
  * @returns {Promise<{success: boolean, data: Array|null, total: number, error: string|null}>}
  */
@@ -114,6 +125,7 @@ async function cekNama(nama) {
         key: apiKey,
       },
       timeout: REQUEST_TIMEOUT_MS,
+      maxContentLength: MAKS_UKURAN_RESPONS,
     });
 
     const body = response.data;
@@ -138,14 +150,30 @@ async function cekNama(nama) {
       };
     }
 
+    // total dari provider bisa lebih besar dari jumlah data yang dikirim
+    // (provider mem-paginate). Disimpan apa adanya agar handler bisa
+    // memberi tahu user bahwa hasilnya terpotong.
+    const totalDariApi = Number(body.total);
+
     return {
       success: true,
       data: body.data,
-      total: body.total || body.data.length,
+      total: Number.isFinite(totalDariApi) && totalDariApi > 0 ? totalDariApi : body.data.length,
       error: null,
       tokensRemaining: extractTokensRemaining(body),
     };
   } catch (err) {
+    if (err && /maxContentLength/i.test(err.message || '')) {
+      return {
+        success: false,
+        data: null,
+        total: 0,
+        error:
+          'Hasil terlalu besar untuk diproses. Persempit nama yang dicari ' +
+          '(mis. tambahkan nama depan atau belakang).',
+        tokensRemaining: null,
+      };
+    }
     if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
       return { success: false, data: null, total: 0, error: 'Server terlalu lama merespons (timeout 90 detik). Data mungkin masih diproses provider — jangan ulangi terlalu cepat.' };
     }

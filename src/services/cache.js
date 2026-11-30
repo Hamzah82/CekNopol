@@ -112,11 +112,31 @@ function getCachedNama(namaNormalized) {
  * @param {string} namaNormalized - Nama yang sudah dinormalisasi
  * @param {object} result - { total, data[] } dari API
  */
+/**
+ * Batas jumlah data per entri cache nama. Provider bisa mengembalikan
+ * daftar sangat panjang; menyimpan semuanya membuat db/nama.json
+ * membengkak dan memperlambat setiap pembacaan.
+ */
+const MAKS_SIMPAN_NAMA = 1000;
+
 function saveToCacheNama(namaNormalized, result) {
   const cache = readJsonFile('nama.json');
+
+  const data = Array.isArray(result.data) ? result.data : [];
+  const totalDariApi = Number(result.total);
+  const total = Number.isFinite(totalDariApi) && totalDariApi > 0 ? totalDariApi : data.length;
+
+  // Simpan hanya sebagian bila hasilnya sangat panjang.
+  const dipotong = data.length > MAKS_SIMPAN_NAMA;
+  const disimpan = dipotong ? data.slice(0, MAKS_SIMPAN_NAMA) : data;
+
   cache[namaNormalized] = {
-    total: result.total,
-    data: result.data,
+    total,
+    data: disimpan,
+    // lengkap = provider mengirim SEMUA hasil DAN kita menyimpannya semua.
+    // Entri yang tidak lengkap tidak boleh dipakai untuk menjawab
+    // pencarian menyempit, karena bisa kehilangan orang.
+    lengkap: !dipotong && total <= data.length,
     cachedAt: new Date().toISOString(),
   };
   writeJsonFile('nama.json', cache);
@@ -176,6 +196,10 @@ function cariNamaDiCache(query, minLength = 3) {
 
   for (const [key, entry] of Object.entries(cache)) {
     if (!entry || !Array.isArray(entry.data)) continue;
+
+    // Entri yang hasilnya terpotong (provider mem-paginate atau bot
+    // membatasi penyimpanan) TIDAK lengkap, jadi tidak boleh dipakai.
+    if (entry.lengkap === false) continue;
 
     // Hanya entri yang key-nya bagian dari query yang hasilnya lengkap.
     // Bila tidak ada satu pun, pencarian ini tidak boleh dijawab cache.

@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const statsService = require('./statsService');
+const { sendSafe, JEDA_GRUP_MS } = require('../utils/sendSafe');
 
 let dbPath = './db';
 
@@ -229,10 +230,21 @@ async function sendLog(telegram, params) {
 
   try {
     const text = formatLog(params);
-    await telegram.sendMessage(chatId, text, {
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-    });
+
+    // Antrean + jeda 3,1 detik per grup (batas Telegram 20 pesan/menit).
+    const hasil = await sendSafe(
+      telegram,
+      chatId,
+      text,
+      { parse_mode: 'HTML', disable_web_page_preview: true },
+      { jedaMs: JEDA_GRUP_MS }
+    );
+
+    if (!hasil.ok) {
+      console.error('[logService] Gagal kirim log ke grup:', hasil.error && hasil.error.message);
+      return false;
+    }
+
     return true;
   } catch (err) {
     console.error('[logService] Gagal kirim log ke grup:', err.message);
