@@ -200,7 +200,14 @@ function register(bot) {
 
     // Tanpa argumen → tampilkan saldo user sendiri
     const balance = tokenManager.getTokenBalance(userId);
-    if (balance <= 0) {
+    if (balance < 0) {
+      // Hanya main admin yang bisa minus (hak istimewa pemakaian).
+      ctx.reply(
+        `⚠️ <b>Saldo token kamu minus: ${balance}</b>\n\n` +
+          `<i>Kamu tetap bisa memakai semua layanan karena terdaftar sebagai admin utama.</i>`,
+        { parse_mode: 'HTML' }
+      );
+    } else if (balance === 0) {
       ctx.reply('💰 Kamu belum memiliki token.\nHubungi admin untuk mendapatkan token.', {
         parse_mode: 'HTML',
       });

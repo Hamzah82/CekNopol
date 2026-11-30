@@ -146,10 +146,13 @@ function register(bot) {
       return;
     }
 
-    // Cek saldo token (harga sesuai layanan)
+    // Cek saldo token (harga sesuai layanan).
+    // Main admin dikecualikan: fitur tetap bisa dipakai walau saldo
+    // tidak cukup, tetapi token tetap dipotong (boleh minus).
     const price = priceService.getPrice('ceknomor');
+    const isMain = isMainAdmin(userId);
     const balance = tokenManager.getTokenBalance(userId);
-    if (balance < price) {
+    if (!isMain && balance < price) {
       ctx.reply(
         formatError(
           `Saldo token tidak mencukupi.
@@ -237,7 +240,7 @@ function register(bot) {
 
     // 6. API sukses → kurangi token, simpan ke cache, kirim data
     await clearLoading(loader, ctx);
-    tokenManager.deductToken(userId, price);
+    tokenManager.chargeToken(userId, price, isMain);
 
     // Log ke grup (tanpa hasil pencarian)
     logService.sendLog(ctx.telegram, {

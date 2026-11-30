@@ -144,6 +144,25 @@ function deductTokenAllowNegative(userId, amount) {
 }
 
 /**
+ * Potong token dengan kebijakan pemakaian layanan.
+ *
+ * `allowNegative` dipakai untuk MAIN ADMIN: fitur tetap bisa dipakai
+ * walau saldo tidak cukup, dan saldo boleh menjadi minus (dicatat
+ * sebagai utang) agar pemakaian admin tetap terhitung.
+ *
+ * @param {number|string} userId - Telegram User ID
+ * @param {number} amount - Jumlah token yang dipotong
+ * @param {boolean} [allowNegative=false] - Boleh minus (khusus main admin)
+ * @returns {number} Saldo setelah pemotongan
+ */
+function chargeToken(userId, amount, allowNegative = false) {
+  if (allowNegative) return deductTokenAllowNegative(userId, amount);
+
+  deductToken(userId, amount);
+  return getTokenBalance(userId);
+}
+
+/**
  * Dapatkan semua token user (untuk admin list)
  * @returns {Array<{userId: string, balance: number}>} Array user dengan token
  */
@@ -190,6 +209,7 @@ module.exports = {
   getTokenBalance,
   deductToken,
   deductTokenAllowNegative,
+  chargeToken,
   addToken,
   setToken,
   readTokens,

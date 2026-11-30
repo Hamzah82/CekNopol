@@ -223,9 +223,12 @@ function register(bot) {
     }
 
     // ─── Cek saldo ──────────────────────────────────────────
+    // Main admin dikecualikan: fitur tetap bisa dipakai walau saldo
+    // tidak cukup, tetapi token tetap dipotong (boleh minus).
     const price = priceService.getPrice('cekkampus');
+    const isMain = isMainAdmin(userId);
     const balance = tokenManager.getTokenBalance(userId);
-    if (balance < price) {
+    if (!isMain && balance < price) {
       ctx.reply(
         formatError(
           `Saldo token tidak mencukupi.\n\n` +

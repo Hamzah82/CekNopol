@@ -155,9 +155,12 @@ function register(bot) {
     }
 
     // ─── Cek saldo ──────────────────────────────────────────
+    // Main admin dikecualikan: fitur tetap bisa dipakai walau saldo
+    // tidak cukup, tetapi token tetap dipotong (boleh minus).
     const price = priceService.getPrice('cekkk');
+    const isMain = isMainAdmin(userId);
     const balance = tokenManager.getTokenBalance(userId);
-    if (balance < price) {
+    if (!isMain && balance < price) {
       ctx.reply(
         formatError(
           `Saldo token tidak mencukupi.\n\n` +
@@ -245,7 +248,7 @@ function register(bot) {
 
     // ─── Sukses: potong token, simpan cache (keduanya), kirim data ──
     await clearLoading(loader, ctx);
-    tokenManager.deductToken(userId, price);
+    tokenManager.chargeToken(userId, price, isMain);
 
     // Simpan KEDUA bagian ke cache
     cache.saveToCacheKK(nokkNormalized, {

@@ -58,8 +58,24 @@ function pickNextAdmin() {
 function transferCacheToken({ userId, amount, command, query }) {
   const tokenAmount = Number.isFinite(Number(amount)) && Number(amount) > 0 ? Math.floor(Number(amount)) : 1;
 
-  // Potong token dari user sesuai harga layanan
-  tokenManager.deductToken(userId, tokenAmount);
+  // ─── Main admin: tetap dipotong, boleh minus, TANPA pengalihan ───
+  //
+  // Admin utama boleh memakai layanan walau saldo tidak cukup, tetapi
+  // pemakaiannya tetap dihitung: token dipotong dan saldo boleh minus.
+  // Tidak dialihkan ke admin (termasuk ke dirinya sendiri) karena
+  // pengalihan ke diri sendiri akan membuat potongannya net 0.
+  if (setupAdminIds.includes(Number(userId))) {
+    tokenManager.deductTokenAllowNegative(userId, tokenAmount);
+    return { transferred: false, recipientId: null, notification: '' };
+  }
+
+  // Potong token dari user sesuai harga layanan.
+  // Bila saldo ternyata tidak cukup, JANGAN kredit admin — kalau tetap
+  // dikredit, token bertambah tanpa ada yang terpotong (inflasi).
+  const berhasilPotong = tokenManager.deductToken(userId, tokenAmount);
+  if (!berhasilPotong) {
+    return { transferred: false, recipientId: null, notification: '' };
+  }
 
   // Pilih admin penerima (rotasi) lalu tambah token yang sama
   const recipientId = pickNextAdmin();
