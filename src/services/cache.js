@@ -122,6 +122,89 @@ function saveToCacheNama(namaNormalized, result) {
   writeJsonFile('nama.json', cache);
 }
 
+/**
+ * Cari nama dari ISI cache, bukan hanya dari key query.
+ *
+ * Contoh kasus:
+ *   Query "CHELSEA ALEA" pernah disimpan dan isinya:
+ *     - CHELSEA ALEA NATALIE
+ *     - CHELSEA ALEA PRIYATNO
+ *   Saat user mencari "CHELSEA ALEA NATALIE", data itu sudah ada di
+ *   cache sehingga TIDAK perlu menembak API lagi.
+ *
+ * Urutan pencocokan:
+ *   1. Key query persis (perilaku lama, paling cepat).
+ *   2. Nama di dalam cache yang PERSIS sama dengan query.
+ *   3. Bila tidak ada, nama di dalam cache yang MENGANDUNG query.
+ *
+ * Hasil di-dedup berdasarkan NIK (atau nama + tanggal lahir bila NIK
+ * kosong), karena satu orang bisa muncul di beberapa entri cache.
+ *
+ * @param {string} query - Nama yang dicari (belum dinormalisasi)
+ * @param {number} [minLength=3] - Panjang minimal untuk pencarian isi
+ * @returns {{total: number, data: object[], cachedAt: string|null}|null}
+ */
+function cariNamaDiCache(query, minLength = 3) {
+  const cache = readJsonFile('nama.json');
+  const q = normalizeNamaKey(query);
+
+  // 1. Key query persis (perilaku lama).
+  if (cache[q]) return cache[q];
+
+  // Query terlalu pendek -> jangan telusuri seluruh isi cache.
+  if (q.length < minLength) return null;
+
+  const exact = [];
+  const contains = [];
+  const exactSeen = new Set();
+  const containsSeen = new Set();
+  let cachedAt = null;
+
+  const kunciUnik = (item) => {
+    const nik = String(item.nik || '').trim();
+    if (nik) return `NIK:${nik}`;
+    return `NM:${normalizeNamaKey(item.nama || '')}|${String(item.tanggal_lahir || '').trim()}`;
+  };
+
+  for (const entry of Object.values(cache)) {
+    if (!entry || !Array.isArray(entry.data)) continue;
+
+    for (const item of entry.data) {
+      if (!item) continue;
+
+      const nama = normalizeNamaKey(item.nama || '');
+      if (!nama) continue;
+
+      let target;
+      let seen;
+      if (nama === q) {
+        target = exact;
+        seen = exactSeen;
+      } else if (nama.includes(q)) {
+        target = contains;
+        seen = containsSeen;
+      } else {
+        continue;
+      }
+
+      const unik = kunciUnik(item);
+      if (seen.has(unik)) continue;
+      seen.add(unik);
+      target.push(item);
+
+      if (entry.cachedAt && (!cachedAt || entry.cachedAt > cachedAt)) {
+        cachedAt = entry.cachedAt;
+      }
+    }
+  }
+
+  // Prioritaskan nama yang persis sama; bila tidak ada, pakai yang mengandung.
+  const data = exact.length ? exact : contains;
+  if (!data.length) return null;
+
+  return { total: data.length, data, cachedAt };
+}
+
 // ─── Cache Nik2kk (db/nik2kk.json) ───────────────────────────
 
 /**
@@ -215,6 +298,7 @@ module.exports = {
   // Nama
   getCachedNama,
   saveToCacheNama,
+  cariNamaDiCache,
   // Nik2kk
   getCachedNik2kk,
   saveToCacheNik2kk,

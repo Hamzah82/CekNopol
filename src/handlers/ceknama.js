@@ -168,8 +168,13 @@ function register(bot) {
     // Kirim pesan loading (dihapus setelah selesai)
     const loader = await sendLoading(ctx);
 
-    // 4. Cek cache lokal dulu
-    const cachedData = cache.getCachedNama(namaNormalized);
+    // 4. Cek cache lokal dulu.
+    //    a) Key query persis (perilaku lama).
+    //    b) Bila tidak ada, telusuri ISI cache: nama lengkap yang
+    //       pernah muncul pada hasil pencarian sebelumnya. Contoh:
+    //       query "CHELSEA ALEA" menyimpan "CHELSEA ALEA NATALIE",
+    //       maka mencari "CHELSEA ALEA NATALIE" tidak menembak API.
+    const cachedData = cache.getCachedNama(namaNormalized) || cache.cariNamaDiCache(nama);
 
     if (cachedData) {
       await clearLoading(loader, ctx);
@@ -183,8 +188,11 @@ function register(bot) {
       }
 
       if (total > 1) {
+        const waktuCache = cachedData.cachedAt
+          ? new Date(cachedData.cachedAt).toLocaleString('id-ID')
+          : 'cache lokal';
         await ctx.reply(
-          `📊 Total hasil: <b>${total}</b> data ditemukan.\n<i>📦 Data dari cache (${new Date(cachedData.cachedAt).toLocaleString('id-ID')})</i>`,
+          `📊 Total hasil: <b>${total}</b> data ditemukan.\n<i>📦 Data dari cache (${waktuCache})</i>`,
           { parse_mode: 'HTML' }
         );
       }
