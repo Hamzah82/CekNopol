@@ -216,7 +216,47 @@ function formatRingkas(d, no) {
 }
 
 /**
+ * Format satu data secara LENGKAP (tampilan kartu seperti versi lama).
+ *
+ * Dipakai bila halaman hanya berisi satu data: label panjang, semua field
+ * ditampilkan (termasuk yang kosong sebagai "-"), dan ada pemisah bagian.
+ *
+ * @param {object} d
+ * @returns {string}
+ */
+function formatLengkap(d) {
+  const v = (x) => escapeHtml(x === undefined || x === null || x === '' ? '-' : x);
+  const garis = '━━━━━━━━━━━━━━━━━━';
+
+  return [
+    '👤 <b>DATA KEPENDUDUKAN</b>',
+    garis,
+    `<b>NIK:</b> ${v(d.nik)}`,
+    `<b>Nama:</b> ${v(d.nama)}`,
+    `<b>Tgl Lahir:</b> ${v(d.tanggal_lahir)}`,
+    `<b>Umur:</b> ${v(d.umur)}`,
+    `<b>Jenis Kelamin:</b> ${v(d.jenis_kelamin)}`,
+    `<b>Tempat Lahir:</b> ${v(d.tempat_lahir)}`,
+    `<b>Pekerjaan:</b> ${v(d.pekerjaan)}`,
+    '',
+    '📍 <b>ALAMAT</b>',
+    `<b>Alamat:</b> ${v(d.alamat)}`,
+    `<b>Kecamatan:</b> ${v(d.kecamatan)}`,
+    `<b>Kab/Kota:</b> ${v(d.kab_kota)}`,
+    `<b>Provinsi:</b> ${v(d.provinsi)}`,
+    '',
+    '📋 <b>LAINNYA</b>',
+    `<b>No. KK:</b> ${v(d.noKK)}`,
+    `<b>RT:</b> ${v(d.rt)} / <b>RW:</b> ${v(d.rw)}`,
+  ].join('\n');
+}
+
+/**
  * Susun isi satu halaman.
+ *
+ * Halaman yang hanya berisi satu data memakai kartu lengkap (seperti versi
+ * lama), sedangkan halaman berisi banyak data memakai format ringkas agar
+ * semuanya muat dalam satu pesan.
  *
  * @param {object} sesi
  * @param {number} halaman - 0-based
@@ -235,16 +275,20 @@ function susunTeksHalaman(sesi, halaman, totalHalaman, bagian, info) {
     return baris.join('\n');
   }
 
-  baris.push(
-    `Halaman <b>${halaman + 1}</b>/<b>${totalHalaman}</b> • data ` +
-      `<b>${(info.mulai + 1).toLocaleString('id-ID')}–${(info.mulai + bagian.length).toLocaleString(
-        'id-ID'
-      )}</b> dari <b>${info.total.toLocaleString('id-ID')}</b>`
-  );
+  if (info.total === 1) {
+    baris.push('✅ <b>1 data ditemukan</b>');
+  } else {
+    baris.push(
+      `Halaman <b>${halaman + 1}</b>/<b>${totalHalaman}</b> • data ` +
+        `<b>${(info.mulai + 1).toLocaleString('id-ID')}–${(info.mulai + bagian.length).toLocaleString(
+          'id-ID'
+        )}</b> dari <b>${info.total.toLocaleString('id-ID')}</b>`
+    );
+  }
   baris.push('');
 
   bagian.forEach((d, i) => {
-    baris.push(formatRingkas(d, info.mulai + i + 1));
+    baris.push(bagian.length === 1 ? formatLengkap(d) : formatRingkas(d, info.mulai + i + 1));
     if (i < bagian.length - 1) baris.push('');
   });
 
