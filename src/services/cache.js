@@ -132,13 +132,23 @@ function saveToCacheNama(namaNormalized, result) {
  *   Saat user mencari "CHELSEA ALEA NATALIE", data itu sudah ada di
  *   cache sehingga TIDAK perlu menembak API lagi.
  *
- * Urutan pencocokan:
- *   1. Key query persis (perilaku lama, paling cepat).
- *   2. Nama di dalam cache yang PERSIS sama dengan query.
- *   3. Bila tidak ada, nama di dalam cache yang MENGANDUNG query.
+ * ATURAN KELENGKAPAN HASIL
+ * Cache hanya berisi orang yang pernah muncul pada pencarian sebelumnya,
+ * jadi cache TIDAK selalu lengkap. Entri cache dengan key K hanya boleh
+ * dipakai bila K adalah BAGIAN dari query (query menyempit):
+ *
+ *   K = "CHELSEA ALEA", query = "CHELSEA ALEA NATALIE"  -> K ⊂ query
+ *     Semua orang yang mengandung query pasti juga mengandung K, jadi
+ *     seluruh hasilnya sudah ada pada entri K. AMAN dipakai.
+ *
+ *   K = "CHELSEA ALEA", query = "CHELSEA"               -> query ⊂ K
+ *     Orang bernama "CHELSEA BUNGA" mengandung query tetapi tidak
+ *     mengandung K, sehingga bisa saja belum pernah tercache. TIDAK
+ *     AMAN: kembalikan null agar handler menembak API.
  *
  * Hasil di-dedup berdasarkan NIK (atau nama + tanggal lahir bila NIK
  * kosong), karena satu orang bisa muncul di beberapa entri cache.
+ * Nama yang persis sama dengan query ditampilkan lebih dulu.
  *
  * @param {string} query - Nama yang dicari (belum dinormalisasi)
  * @param {number} [minLength=3] - Panjang minimal untuk pencarian isi
@@ -147,18 +157,13 @@ function saveToCacheNama(namaNormalized, result) {
 function cariNamaDiCache(query, minLength = 3) {
   const cache = readJsonFile('nama.json');
   const q = normalizeNamaKey(query);
+  if (!q) return null;
 
-  // 1. Key query persis (perilaku lama).
+  // 1. Key query persis (perilaku lama, paling cepat).
   if (cache[q]) return cache[q];
 
   // Query terlalu pendek -> jangan telusuri seluruh isi cache.
   if (q.length < minLength) return null;
-
-  const exact = [];
-  const contains = [];
-  const exactSeen = new Set();
-  const containsSeen = new Set();
-  let cachedAt = null;
 
   const kunciUnik = (item) => {
     const nik = String(item.nik || '').trim();
@@ -166,31 +171,32 @@ function cariNamaDiCache(query, minLength = 3) {
     return `NM:${normalizeNamaKey(item.nama || '')}|${String(item.tanggal_lahir || '').trim()}`;
   };
 
-  for (const entry of Object.values(cache)) {
+  const hasil = new Map();
+  let cachedAt = null;
+
+  for (const [key, entry] of Object.entries(cache)) {
     if (!entry || !Array.isArray(entry.data)) continue;
+
+    // Hanya entri yang key-nya bagian dari query yang hasilnya lengkap.
+    // Bila tidak ada satu pun, pencarian ini tidak boleh dijawab cache.
+    const keyNormalized = normalizeNamaKey(key);
+    if (!keyNormalized || !q.includes(keyNormalized)) continue;
 
     for (const item of entry.data) {
       if (!item) continue;
 
       const nama = normalizeNamaKey(item.nama || '');
-      if (!nama) continue;
+      if (!nama || !nama.includes(q)) continue;
 
-      let target;
-      let seen;
-      if (nama === q) {
-        target = exact;
-        seen = exactSeen;
-      } else if (nama.includes(q)) {
-        target = contains;
-        seen = containsSeen;
-      } else {
+      const unik = kunciUnik(item);
+      const persis = nama === q;
+      const ada = hasil.get(unik);
+      if (ada) {
+        if (persis) ada.persis = true;
         continue;
       }
 
-      const unik = kunciUnik(item);
-      if (seen.has(unik)) continue;
-      seen.add(unik);
-      target.push(item);
+      hasil.set(unik, { item, persis });
 
       if (entry.cachedAt && (!cachedAt || entry.cachedAt > cachedAt)) {
         cachedAt = entry.cachedAt;
@@ -198,9 +204,12 @@ function cariNamaDiCache(query, minLength = 3) {
     }
   }
 
-  // Prioritaskan nama yang persis sama; bila tidak ada, pakai yang mengandung.
-  const data = exact.length ? exact : contains;
-  if (!data.length) return null;
+  if (!hasil.size) return null;
+
+  // Nama yang persis sama dengan query ditampilkan lebih dulu.
+  const data = [...hasil.values()]
+    .sort((a, b) => Number(b.persis) - Number(a.persis))
+    .map((x) => x.item);
 
   return { total: data.length, data, cachedAt };
 }

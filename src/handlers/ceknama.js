@@ -174,6 +174,10 @@ function register(bot) {
     //       pernah muncul pada hasil pencarian sebelumnya. Contoh:
     //       query "CHELSEA ALEA" menyimpan "CHELSEA ALEA NATALIE",
     //       maka mencari "CHELSEA ALEA NATALIE" tidak menembak API.
+    //    c) Pencarian yang MELEBAR (mis. "CHELSEA" padahal cache hanya
+    //       punya "CHELSEA ALEA") sengaja TIDAK dijawab cache, karena
+    //       hasilnya bisa tidak lengkap. cariNamaDiCache() mengembalikan
+    //       null dan alur berlanjut ke API.
     const cachedData = cache.getCachedNama(namaNormalized) || cache.cariNamaDiCache(nama);
 
     if (cachedData) {
