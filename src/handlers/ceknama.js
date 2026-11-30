@@ -19,7 +19,7 @@ let setupAdminIds = [];
 
 // ─── Batas output & sesi halaman ─────────────────────────────
 //
-// Satu halaman = 8 data dalam SATU pesan Telegram, lengkap dengan tombol
+// Satu halaman = 10 data dalam SATU pesan Telegram, lengkap dengan tombol
 // Sebelumnya/Berikutnya. Saat tombol ditekan, pesan yang sama DIEDIT
 // (bukan dikirim ulang), jadi terasa seperti membalik halaman buku.
 //
@@ -29,7 +29,7 @@ let setupAdminIds = [];
 //
 // Sesi tidak menyimpan data; hanya query. Data dibaca ulang dari cache
 // setiap tombol ditekan, sehingga memori bot tetap kecil.
-const PER_HALAMAN = 8;
+const PER_HALAMAN = 10;
 const MAKS_PESAN = 3800;
 const MAKS_SESI = 200;
 const SESI_TTL_MS = 30 * 60 * 1000;
@@ -177,7 +177,7 @@ function tombolHalaman(id, halaman, totalHalaman) {
 /**
  * Format satu data secara ringkas (semua field tetap ada).
  *
- * Dipakai agar 8 data muat dalam satu pesan Telegram.
+ * Dipakai agar 10 data muat dalam satu pesan Telegram.
  *
  * @param {object} d
  * @param {number} no - nomor urut global
