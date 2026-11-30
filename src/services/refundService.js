@@ -48,6 +48,9 @@ function pickNextAdmin() {
  * Transfer token dari user ke main admin (cache-hit):
  * user -amount, admin terpilih +amount. Total supply konsisten (tanpa inflasi).
  *
+ * Khusus admin utama yang memakai cache-hit: net 0 (saldo tidak berubah)
+ * agar supply tetap dan admin tidak perlu membayar cache-hit.
+ *
  * @param {object} params
  * @param {number} params.userId - ID user yang melakukan pencarian
  * @param {number} [params.amount] - Jumlah token sesuai harga layanan (default 1)
@@ -58,14 +61,14 @@ function pickNextAdmin() {
 function transferCacheToken({ userId, amount, command, query }) {
   const tokenAmount = Number.isFinite(Number(amount)) && Number(amount) > 0 ? Math.floor(Number(amount)) : 1;
 
-  // ─── Main admin: tetap dipotong, boleh minus, TANPA pengalihan ───
+  // ─── Main admin: net 0, supply tetap ───
   //
-  // Admin utama boleh memakai layanan walau saldo tidak cukup, tetapi
-  // pemakaiannya tetap dihitung: token dipotong dan saldo boleh minus.
-  // Tidak dialihkan ke admin (termasuk ke dirinya sendiri) karena
-  // pengalihan ke diri sendiri akan membuat potongannya net 0.
+  // Cache-hit tidak memakai modal provider, jadi token tidak dibakar.
+  // Bila yang memakai adalah admin utama, potong-lalu-kembalikan ke
+  // dirinya sendiri selalu net 0. Karena hasil akhirnya sama, saldo
+  // tidak perlu ditulis sama sekali: total supply tetap dan saldo
+  // admin tidak berubah (cache-hit admin gratis).
   if (setupAdminIds.includes(Number(userId))) {
-    tokenManager.deductTokenAllowNegative(userId, tokenAmount);
     return { transferred: false, recipientId: null, notification: '' };
   }
 
