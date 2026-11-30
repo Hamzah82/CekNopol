@@ -20,16 +20,18 @@ let setupAdminIds = [];
 // ─── Batas output & sesi halaman ─────────────────────────────
 //
 // Telegram membatasi ~1 pesan/detik per chat, sedangkan handler Telegraf
-// diputus setelah 90 detik. Karena itu hasil TIDAK dikirim seluruhnya:
-// 10 data per halaman, maksimal 10 halaman (100 data). Sisa data tetap
-// tersimpan di cache dan bisa dilihat dengan mempersempit nama —
-// pencarian menyempit selalu cache hit, jadi tidak menembak API lagi.
+// diputus setelah 90 detik. Karena itu hasil dikirim per halaman:
+// 10 data per halaman.
+//
+// SELURUH data yang tersimpan di cache bisa dijelajahi lewat tombol —
+// tidak ada batas 100 data lagi. Sesi TIDAK menyimpan data di memori;
+// yang disimpan hanya query, lalu data dibaca ulang dari cache setiap
+// tombol ditekan. Dengan begitu memori tetap kecil walau hasilnya ribuan.
 const PER_HALAMAN = 10;
-const MAKS_HALAMAN = 10;
 const MAKS_SESI = 200;
 const SESI_TTL_MS = 30 * 60 * 1000;
 
-/** @type {Map<string, object>} id sesi -> data halaman */
+/** @type {Map<string, object>} id sesi -> info pencarian */
 const sesiHasil = new Map();
 
 /**
@@ -97,39 +99,59 @@ function ambilSesi(id) {
 }
 
 /**
- * Simpan hasil pencarian untuk pagination.
+ * Simpan info pencarian untuk pagination.
  *
- * Hanya sebagian data yang disimpan di memori (maksimal 10 halaman),
- * karena sesi bisa bertahan 30 menit dan jumlah user tidak terbatas.
+ * Sengaja TIDAK menyimpan data hasil: data sudah ada di cache, dan
+ * menyimpannya di memori per sesi bisa memakan ratusan MB bila hasilnya
+ * besar. Saat tombol halaman ditekan, data dibaca ulang dari cache.
  *
  * @param {number} userId
- * @param {string} query
- * @param {object[]} data
- * @param {number} totalProvider - total menurut API/provider
- * @param {{sumber?: 'api'|'cache', cachedAt?: string|null}} [meta]
+ * @param {string} query - Query asli (untuk cariNamaDiCache)
+ * @param {string} normalized - Query ternormalisasi (untuk getCachedNama)
+ * @param {{sumber?: 'api'|'cache'}} [meta]
  * @returns {string} id sesi
  */
-function buatSesi(userId, query, data, totalProvider, meta = {}) {
+function buatSesi(userId, query, normalized, meta = {}) {
   bersihkanSesi();
-
-  const items = Array.isArray(data) ? data : [];
-  const total = items.length;
-  const angkaTotal = Number(totalProvider);
 
   const id = Math.random().toString(36).slice(2, 10);
   sesiHasil.set(id, {
     userId: Number(userId),
     query: String(query || ''),
-    items: items.slice(0, PER_HALAMAN * MAKS_HALAMAN),
-    total,
-    totalProvider: Number.isFinite(angkaTotal) && angkaTotal > total ? angkaTotal : total,
+    normalized: String(normalized || ''),
     sumber: meta.sumber || 'api',
-    cachedAt: meta.cachedAt || null,
     dibuat: Date.now(),
     sedangKirim: false,
   });
 
   return id;
+}
+
+/**
+ * Ambil data hasil dari cache untuk sesi ini.
+ *
+ * Urutannya sama dengan saat pencarian: key persis lebih dulu, lalu
+ * pencarian di isi cache. Entri yang tidak lengkap tetap ditampilkan
+ * (data apa adanya), tetapi tidak dipakai untuk menjawab pencarian lain.
+ *
+ * @param {object} sesi
+ * @returns {{data: object[], totalProvider: number, cachedAt: string|null}}
+ */
+function dataSesi(sesi) {
+  const entri =
+    (sesi.normalized ? cache.getCachedNama(sesi.normalized) : null) ||
+    cache.cariNamaDiCache(sesi.query);
+
+  if (!entri || !Array.isArray(entri.data)) {
+    return { data: [], totalProvider: 0, cachedAt: null };
+  }
+
+  const totalProvider = Number(entri.total);
+  return {
+    data: entri.data,
+    totalProvider: Number.isFinite(totalProvider) && totalProvider > entri.data.length ? totalProvider : entri.data.length,
+    cachedAt: entri.cachedAt || null,
+  };
 }
 
 /**
@@ -159,9 +181,10 @@ function tombolHalaman(id, halaman, totalHalaman) {
  * @param {number} totalHalaman
  * @param {number} mulai - indeks data pertama (0-based)
  * @param {number} jumlah - jumlah data pada halaman ini
+ * @param {{total: number, totalProvider: number, cachedAt: string|null}} info
  * @returns {string}
  */
-function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah) {
+function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah, info) {
   const baris = [];
 
   if (jumlah === 0) {
@@ -171,27 +194,20 @@ function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah) {
     baris.push(
       `Menampilkan <b>${(mulai + 1).toLocaleString('id-ID')}–${(mulai + jumlah).toLocaleString(
         'id-ID'
-      )}</b> dari <b>${sesi.total.toLocaleString('id-ID')}</b> data.`
+      )}</b> dari <b>${info.total.toLocaleString('id-ID')}</b> data.`
     );
   }
 
-  if (sesi.totalProvider > sesi.total) {
+  if (info.totalProvider > info.total) {
     baris.push(
-      `⚠️ <i>Provider hanya mengembalikan ${sesi.total.toLocaleString(
+      `⚠️ <i>Hanya ${info.total.toLocaleString('id-ID')} dari ${info.totalProvider.toLocaleString(
         'id-ID'
-      )} dari ${sesi.totalProvider.toLocaleString('id-ID')} data.</i>`
-    );
-  }
-
-  if (sesi.total > sesi.items.length) {
-    baris.push(
-      `ℹ️ <i>Hanya ${sesi.items.length} data pertama yang bisa ditampilkan. ` +
-        `Persempit nama untuk melihat sisanya.</i>`
+      )} data yang tersedia. Persempit nama untuk melihat sisanya.</i>`
     );
   }
 
   if (sesi.sumber === 'cache') {
-    const waktu = sesi.cachedAt ? new Date(sesi.cachedAt).toLocaleString('id-ID') : 'cache lokal';
+    const waktu = info.cachedAt ? new Date(info.cachedAt).toLocaleString('id-ID') : 'cache lokal';
     baris.push(`📦 <i>Dari cache (${waktu})</i>`);
   }
 
@@ -215,20 +231,26 @@ async function kirimHalaman(ctx, id, halaman, { edit = false } = {}) {
   const sesi = ambilSesi(id);
   if (!sesi) return false;
 
-  const totalHalaman = Math.max(1, Math.ceil(sesi.items.length / PER_HALAMAN));
+  const { data, totalProvider, cachedAt } = dataSesi(sesi);
+  const total = data.length;
+  const totalHalaman = Math.max(1, Math.ceil(total / PER_HALAMAN));
 
   let p = Math.floor(Number(halaman));
   if (!Number.isFinite(p) || p < 0) p = 0;
   if (p > totalHalaman - 1) p = totalHalaman - 1;
 
   const mulai = p * PER_HALAMAN;
-  const bagian = sesi.items.slice(mulai, mulai + PER_HALAMAN);
+  const bagian = data.slice(mulai, mulai + PER_HALAMAN);
 
   for (const item of bagian) {
     await sendSafe(ctx.telegram, ctx.chat.id, formatNama(item), { parse_mode: 'HTML' });
   }
 
-  const teks = ringkasanHalaman(sesi, p, totalHalaman, mulai, bagian.length);
+  const teks = ringkasanHalaman(sesi, p, totalHalaman, mulai, bagian.length, {
+    total,
+    totalProvider,
+    cachedAt,
+  });
   const keyboard = tombolHalaman(id, p, totalHalaman);
 
   const opsi = { parse_mode: 'HTML' };
@@ -400,11 +422,7 @@ function register(bot) {
     if (cachedData) {
       await clearLoading(loader, ctx);
       // Cache HIT → token (sesuai harga layanan) dialihkan dari user ke main admin + notifikasi
-      const dataList = Array.isArray(cachedData.data) ? cachedData.data : [];
-      const idSesi = buatSesi(userId, nama, dataList, cachedData.total, {
-        sumber: 'cache',
-        cachedAt: cachedData.cachedAt,
-      });
+      const idSesi = buatSesi(userId, nama, namaNormalized, { sumber: 'cache' });
       await kirimHalaman(ctx, idSesi, 0);
 
       const { recipientId, notification } = refundService.transferCacheToken({
@@ -478,7 +496,7 @@ function register(bot) {
     }).catch(() => {});
     cache.saveToCacheNama(namaNormalized, { total: result.total, data: result.data });
 
-    const idSesi = buatSesi(userId, nama, result.data, result.total, { sumber: 'api' });
+    const idSesi = buatSesi(userId, nama, namaNormalized, { sumber: 'api' });
     await kirimHalaman(ctx, idSesi, 0);
   });
 
