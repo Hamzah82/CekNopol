@@ -2,7 +2,7 @@
  * ceknama.js — Handler /ceknama <nama>
  */
 
-const { formatNama, formatError } = require('../utils/format');
+const { formatError } = require('../utils/format');
 const tokenManager = require('../services/tokenManager');
 const cache = require('../services/cache');
 const api = require('../services/api');
@@ -19,15 +19,18 @@ let setupAdminIds = [];
 
 // ─── Batas output & sesi halaman ─────────────────────────────
 //
-// Telegram membatasi ~1 pesan/detik per chat, sedangkan handler Telegraf
-// diputus setelah 90 detik. Karena itu hasil dikirim per halaman:
-// 10 data per halaman.
+// Satu halaman = 8 data dalam SATU pesan Telegram, lengkap dengan tombol
+// Sebelumnya/Berikutnya. Saat tombol ditekan, pesan yang sama DIEDIT
+// (bukan dikirim ulang), jadi terasa seperti membalik halaman buku.
 //
-// SELURUH data yang tersimpan di cache bisa dijelajahi lewat tombol —
-// tidak ada batas 100 data lagi. Sesi TIDAK menyimpan data di memori;
-// yang disimpan hanya query, lalu data dibaca ulang dari cache setiap
-// tombol ditekan. Dengan begitu memori tetap kecil walau hasilnya ribuan.
-const PER_HALAMAN = 10;
+// Telegram membatasi 4.096 karakter per pesan, jadi tiap data ditulis
+// ringkas (semua field tetap ada). Bila satu halaman tetap kepanjangan,
+// isinya dipecah ke beberapa pesan dan tombol ditaruh di pesan terakhir.
+//
+// Sesi tidak menyimpan data; hanya query. Data dibaca ulang dari cache
+// setiap tombol ditekan, sehingga memori bot tetap kecil.
+const PER_HALAMAN = 8;
+const MAKS_PESAN = 3800;
 const MAKS_SESI = 200;
 const SESI_TTL_MS = 30 * 60 * 1000;
 
@@ -101,10 +104,6 @@ function ambilSesi(id) {
 /**
  * Simpan info pencarian untuk pagination.
  *
- * Sengaja TIDAK menyimpan data hasil: data sudah ada di cache, dan
- * menyimpannya di memori per sesi bisa memakan ratusan MB bila hasilnya
- * besar. Saat tombol halaman ditekan, data dibaca ulang dari cache.
- *
  * @param {number} userId
  * @param {string} query - Query asli (untuk cariNamaDiCache)
  * @param {string} normalized - Query ternormalisasi (untuk getCachedNama)
@@ -122,6 +121,8 @@ function buatSesi(userId, query, normalized, meta = {}) {
     sumber: meta.sumber || 'api',
     dibuat: Date.now(),
     sedangKirim: false,
+    // id pesan tambahan bila satu halaman terpaksa dipecah
+    pesanEkstra: [],
   });
 
   return id;
@@ -129,10 +130,6 @@ function buatSesi(userId, query, normalized, meta = {}) {
 
 /**
  * Ambil data hasil dari cache untuk sesi ini.
- *
- * Urutannya sama dengan saat pencarian: key persis lebih dulu, lalu
- * pencarian di isi cache. Entri yang tidak lengkap tetap ditampilkan
- * (data apa adanya), tetapi tidak dipakai untuk menjawab pencarian lain.
  *
  * @param {object} sesi
  * @returns {{data: object[], totalProvider: number, cachedAt: string|null}}
@@ -149,7 +146,10 @@ function dataSesi(sesi) {
   const totalProvider = Number(entri.total);
   return {
     data: entri.data,
-    totalProvider: Number.isFinite(totalProvider) && totalProvider > entri.data.length ? totalProvider : entri.data.length,
+    totalProvider:
+      Number.isFinite(totalProvider) && totalProvider > entri.data.length
+        ? totalProvider
+        : entri.data.length,
     cachedAt: entri.cachedAt || null,
   };
 }
@@ -175,30 +175,81 @@ function tombolHalaman(id, halaman, totalHalaman) {
 }
 
 /**
- * Susun teks ringkasan satu halaman.
+ * Format satu data secara ringkas (semua field tetap ada).
+ *
+ * Dipakai agar 8 data muat dalam satu pesan Telegram.
+ *
+ * @param {object} d
+ * @param {number} no - nomor urut global
+ * @returns {string}
+ */
+function formatRingkas(d, no) {
+  const baris = [];
+
+  baris.push(`<b>${no}. ${escapeHtml(d.nama || '-')}</b>`);
+  baris.push(
+    `NIK <code>${escapeHtml(d.nik || '-')}</code> • ` +
+      `${escapeHtml(d.tanggal_lahir || '-')} • ` +
+      `${escapeHtml(d.umur || '-')} th • ` +
+      `${escapeHtml(d.jenis_kelamin || '-')}`
+  );
+
+  const lahirKerja = [];
+  if (d.tempat_lahir) lahirKerja.push(`Lahir ${escapeHtml(d.tempat_lahir)}`);
+  if (d.pekerjaan) lahirKerja.push(`Kerja ${escapeHtml(d.pekerjaan)}`);
+  if (lahirKerja.length) baris.push(lahirKerja.join(' • '));
+
+  if (d.alamat) baris.push(`Alamat ${escapeHtml(d.alamat)}`);
+
+  const wilayah = [d.kecamatan, d.kab_kota, d.provinsi]
+    .filter(Boolean)
+    .map((x) => escapeHtml(x))
+    .join(' • ');
+  if (wilayah) baris.push(wilayah);
+
+  const lain = [];
+  if (d.noKK) lain.push(`KK <code>${escapeHtml(d.noKK)}</code>`);
+  if (d.rt || d.rw) lain.push(`RT/RW ${escapeHtml(d.rt || '-')}/${escapeHtml(d.rw || '-')}`);
+  if (lain.length) baris.push(lain.join(' • '));
+
+  return baris.join('\n');
+}
+
+/**
+ * Susun isi satu halaman.
+ *
  * @param {object} sesi
  * @param {number} halaman - 0-based
  * @param {number} totalHalaman
- * @param {number} mulai - indeks data pertama (0-based)
- * @param {number} jumlah - jumlah data pada halaman ini
- * @param {{total: number, totalProvider: number, cachedAt: string|null}} info
+ * @param {object[]} bagian
+ * @param {{mulai: number, total: number, totalProvider: number, cachedAt: string|null}} info
  * @returns {string}
  */
-function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah, info) {
+function susunTeksHalaman(sesi, halaman, totalHalaman, bagian, info) {
   const baris = [];
 
-  if (jumlah === 0) {
-    baris.push('🔍 <b>Tidak ada data untuk ditampilkan.</b>');
-  } else {
-    baris.push(`📊 <b>Hasil "${escapeHtml(sesi.query)}"</b>`);
-    baris.push(
-      `Menampilkan <b>${(mulai + 1).toLocaleString('id-ID')}–${(mulai + jumlah).toLocaleString(
-        'id-ID'
-      )}</b> dari <b>${info.total.toLocaleString('id-ID')}</b> data.`
-    );
+  baris.push(`📖 <b>HASIL "${escapeHtml(sesi.query)}"</b>`);
+
+  if (bagian.length === 0) {
+    baris.push('Tidak ada data untuk ditampilkan.');
+    return baris.join('\n');
   }
 
+  baris.push(
+    `Halaman <b>${halaman + 1}</b>/<b>${totalHalaman}</b> • data ` +
+      `<b>${(info.mulai + 1).toLocaleString('id-ID')}–${(info.mulai + bagian.length).toLocaleString(
+        'id-ID'
+      )}</b> dari <b>${info.total.toLocaleString('id-ID')}</b>`
+  );
+  baris.push('');
+
+  bagian.forEach((d, i) => {
+    baris.push(formatRingkas(d, info.mulai + i + 1));
+    if (i < bagian.length - 1) baris.push('');
+  });
+
   if (info.totalProvider > info.total) {
+    baris.push('');
     baris.push(
       `⚠️ <i>Hanya ${info.total.toLocaleString('id-ID')} dari ${info.totalProvider.toLocaleString(
         'id-ID'
@@ -207,64 +258,51 @@ function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah, info) {
   }
 
   if (sesi.sumber === 'cache') {
+    baris.push('');
     const waktu = info.cachedAt ? new Date(info.cachedAt).toLocaleString('id-ID') : 'cache lokal';
     baris.push(`📦 <i>Dari cache (${waktu})</i>`);
-  }
-
-  if (jumlah > 0) {
-    baris.push(`📄 Halaman <b>${halaman + 1}</b> / <b>${totalHalaman}</b>`);
   }
 
   return baris.join('\n');
 }
 
-// Batas karakter per pesan Telegram adalah 4.096; sisakan ruang untuk tag.
-const MAKS_PESAN = 3800;
-const PEMISAH = '\n\n' + '─'.repeat(21) + '\n\n';
-
 /**
- * Gabungkan beberapa data menjadi sesedikit mungkin pesan.
+ * Pecah teks panjang per baris agar tidak melewati batas Telegram.
+ * Pemecahan di batas baris, jadi tag HTML tidak pernah terpotong.
  *
- * Mengirim satu pesan per orang membuat 10 pesan terpisah untuk satu
- * halaman. Data digabung dulu, lalu dipecah hanya bila mendekati batas
- * 4.096 karakter. Pemecahan selalu di batas antar-data supaya tidak ada
- * tag HTML yang terpotong.
- *
- * @param {object[]} bagian
+ * @param {string} teks
+ * @param {number} [batas]
  * @returns {string[]}
  */
-function pecahBagian(bagian) {
-  const pesan = [];
+function pecahTeks(teks, batas = MAKS_PESAN) {
+  if (teks.length <= batas) return [teks];
+
+  const hasil = [];
   let kini = '';
 
-  for (const item of bagian) {
-    const teks = formatNama(item);
-
-    if (!kini) {
-      kini = teks;
+  for (const baris of teks.split('\n')) {
+    if (kini && kini.length + 1 + baris.length > batas) {
+      hasil.push(kini);
+      kini = baris;
       continue;
     }
-
-    if (kini.length + PEMISAH.length + teks.length > MAKS_PESAN) {
-      pesan.push(kini);
-      kini = teks;
-      continue;
-    }
-
-    kini += PEMISAH + teks;
+    kini = kini ? kini + '\n' + baris : baris;
   }
 
-  if (kini) pesan.push(kini);
-  return pesan;
+  if (kini) hasil.push(kini);
+  return hasil;
 }
 
 /**
- * Kirim satu halaman hasil (maksimal PER_HALAMAN data + ringkasan).
+ * Kirim satu halaman hasil.
+ *
+ * Saat `edit` benar (tombol ditekan), pesan yang diklik DIEDIT sehingga
+ * tetap satu bubble — seperti membalik halaman buku.
  *
  * @param {import('telegraf').Context} ctx
  * @param {string} id - id sesi
  * @param {number} halaman - 0-based
- * @param {{edit?: boolean}} [opsi] - edit=true untuk memperbarui pesan ringkasan
+ * @param {{edit?: boolean}} [opsi]
  * @returns {Promise<boolean>}
  */
 async function kirimHalaman(ctx, id, halaman, { edit = false } = {}) {
@@ -282,33 +320,46 @@ async function kirimHalaman(ctx, id, halaman, { edit = false } = {}) {
   const mulai = p * PER_HALAMAN;
   const bagian = data.slice(mulai, mulai + PER_HALAMAN);
 
-  for (const pesan of pecahBagian(bagian)) {
-    await sendSafe(ctx.telegram, ctx.chat.id, pesan, { parse_mode: 'HTML' });
-  }
-
-  const teks = ringkasanHalaman(sesi, p, totalHalaman, mulai, bagian.length, {
+  const teks = susunTeksHalaman(sesi, p, totalHalaman, bagian, {
+    mulai,
     total,
     totalProvider,
     cachedAt,
   });
   const keyboard = tombolHalaman(id, p, totalHalaman);
+  const potongan = pecahTeks(teks);
 
-  const opsi = { parse_mode: 'HTML' };
-  if (keyboard) opsi.reply_markup = keyboard;
+  // Hapus pesan tambahan dari halaman sebelumnya (kasus teks kepanjangan).
+  for (const mid of sesi.pesanEkstra || []) {
+    ctx.telegram.deleteMessage(ctx.chat.id, mid).catch(() => {});
+  }
+  sesi.pesanEkstra = [];
 
-  if (edit) {
-    try {
-      await ctx.editMessageText(teks, opsi);
-      return true;
-    } catch (err) {
-      if (/message is not modified/i.test(err.message || '')) return true;
-      // Pesan lama tidak bisa diedit (mis. sudah dihapus) -> kirim baru.
-      await sendSafe(ctx.telegram, ctx.chat.id, teks, opsi);
-      return true;
+  for (let i = 0; i < potongan.length; i++) {
+    const terakhir = i === potongan.length - 1;
+    const opsi = { parse_mode: 'HTML' };
+    if (terakhir && keyboard) opsi.reply_markup = keyboard;
+
+    if (i === 0 && edit) {
+      try {
+        await ctx.editMessageText(potongan[i], opsi);
+      } catch (err) {
+        if (!/message is not modified/i.test(err.message || '')) {
+          const hasil = await sendSafe(ctx.telegram, ctx.chat.id, potongan[i], opsi);
+          if (!terakhir && hasil.ok && hasil.message) {
+            sesi.pesanEkstra.push(hasil.message.message_id);
+          }
+        }
+      }
+      continue;
+    }
+
+    const hasil = await sendSafe(ctx.telegram, ctx.chat.id, potongan[i], opsi);
+    if (!terakhir && hasil.ok && hasil.message) {
+      sesi.pesanEkstra.push(hasil.message.message_id);
     }
   }
 
-  await sendSafe(ctx.telegram, ctx.chat.id, teks, opsi);
   return true;
 }
 
