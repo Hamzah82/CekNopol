@@ -218,6 +218,46 @@ function ringkasanHalaman(sesi, halaman, totalHalaman, mulai, jumlah, info) {
   return baris.join('\n');
 }
 
+// Batas karakter per pesan Telegram adalah 4.096; sisakan ruang untuk tag.
+const MAKS_PESAN = 3800;
+const PEMISAH = '\n\n' + '─'.repeat(21) + '\n\n';
+
+/**
+ * Gabungkan beberapa data menjadi sesedikit mungkin pesan.
+ *
+ * Mengirim satu pesan per orang membuat 10 pesan terpisah untuk satu
+ * halaman. Data digabung dulu, lalu dipecah hanya bila mendekati batas
+ * 4.096 karakter. Pemecahan selalu di batas antar-data supaya tidak ada
+ * tag HTML yang terpotong.
+ *
+ * @param {object[]} bagian
+ * @returns {string[]}
+ */
+function pecahBagian(bagian) {
+  const pesan = [];
+  let kini = '';
+
+  for (const item of bagian) {
+    const teks = formatNama(item);
+
+    if (!kini) {
+      kini = teks;
+      continue;
+    }
+
+    if (kini.length + PEMISAH.length + teks.length > MAKS_PESAN) {
+      pesan.push(kini);
+      kini = teks;
+      continue;
+    }
+
+    kini += PEMISAH + teks;
+  }
+
+  if (kini) pesan.push(kini);
+  return pesan;
+}
+
 /**
  * Kirim satu halaman hasil (maksimal PER_HALAMAN data + ringkasan).
  *
@@ -242,8 +282,8 @@ async function kirimHalaman(ctx, id, halaman, { edit = false } = {}) {
   const mulai = p * PER_HALAMAN;
   const bagian = data.slice(mulai, mulai + PER_HALAMAN);
 
-  for (const item of bagian) {
-    await sendSafe(ctx.telegram, ctx.chat.id, formatNama(item), { parse_mode: 'HTML' });
+  for (const pesan of pecahBagian(bagian)) {
+    await sendSafe(ctx.telegram, ctx.chat.id, pesan, { parse_mode: 'HTML' });
   }
 
   const teks = ringkasanHalaman(sesi, p, totalHalaman, mulai, bagian.length, {
